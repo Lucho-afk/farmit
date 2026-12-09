@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="EntityStats" format=3 uid="uid://c52fvk2r4uf6h"]
+
+[ext_resource type="Script" uid="uid://ban7kj6jncm6j" path="res://scripts/entity_stats.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+display_name = "Hormiga obrera"
+max_health = 70
+damage = 4
+armor = 1
+move_speed = 180.0
+can_build = true
+ability = "Construir y recolectar comida"
