@@ -202,16 +202,6 @@ func _ready() -> void:
 	restart.size = Vector2(160, 44)
 	restart.pressed.connect(func(): get_tree().reload_current_scene())
 	end_panel.add_child(restart)
-	var return_button := Button.new()
-	return_button.text = "Ir al juego de hormigas"
-	return_button.position = Vector2(1010, 18)
-	return_button.pressed.connect(_open_original_game)
-	layer.add_child(return_button)
-
-
-func _open_original_game() -> void:
-	get_tree().change_scene_to_file("res://main.tscn")
-
 
 func _update_inventory() -> void:
 	var infested := plot_pests.count(true)
