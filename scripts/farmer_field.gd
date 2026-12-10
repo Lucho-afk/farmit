@@ -47,6 +47,12 @@ const COYOTE_SPAWN_DELAY := 30.0
 const COYOTE_SPAWN_INTERVAL := 4.0
 const COYOTE_HIT_RADIUS := 24.0
 const SHOP_POSITION := Vector2(650, 490)
+const SHOP_ROOM = preload("res://shop_room.tscn")
+const ALMA_SPRITES = preload("res://assets/shop/alma_expressions.png")
+const ALMA_FRAMES := [180, 677, 1175, 1672]
+const TOOL_ICON = preload("res://scripts/tool_icon.gd")
+const ROOM_ENTRY := Vector2(640, 600)
+const ROOM_COUNTER := Vector2(640, 300)
 const SHOP_RANGE := 130.0
 const CROP_NAMES := ["Zanahoria", "Tomate", "Calabaza"]
 const SEED_PRICES := [3, 5, 8]
@@ -77,8 +83,22 @@ var produce := [0, 0, 0]
 var coins := 20
 var selected_seed := 0
 var inventory_label: Label
+var hud_slots: Array[Button] = []
+var hud_pesticide: Label
+enum Tool { WATER, GUN, SEEDS, PESTICIDE }
+var equipped_tool := Tool.WATER
+var bag_panel: PanelContainer
+var bag_contents: Label
+var seed_menu: Control
+var seed_plot := -1
+var in_shop := false
+var field_return_position := Vector2.ZERO
+var shop_room: Node2D
 var shop_panel: PanelContainer
 var shop_message: Label
+var shop_balance: Label
+var alma_portrait: TextureRect
+var alma_atlas: AtlasTexture
 var camera: Camera2D
 var water_successes := 0
 var harvests := 0
@@ -99,6 +119,7 @@ var game_over := false
 var health_label: Label
 var end_panel: Control
 var gun: Line2D
+var held_icon: Control
 var shot_time := 0.0
 var shot_from := Vector2.ZERO
 var shot_to := Vector2.ZERO
@@ -138,44 +159,18 @@ func _ready() -> void:
 	gun.width = 6.0
 	gun.default_color = Color("493c33")
 	add_child(gun)
+	held_icon = Control.new()
+	held_icon.set_script(TOOL_ICON)
+	held_icon.size = Vector2(44, 35)
+	held_icon.scale = Vector2(0.7, 0.7)
+	held_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(held_icon)
 	_update_farmer()
 	var layer := CanvasLayer.new()
 	add_child(layer)
-	var label := Label.new()
-	label.position = Vector2(24, 18)
-	label.text = "WASD: mover · Clic izq.: regar / plantar · Clic der.: disparar · E: tienda · F: tratar plaga"
-	label.add_theme_font_size_override("font_size", 16)
-	label.add_theme_color_override("font_color", Color("fff8db"))
-	label.add_theme_color_override("font_shadow_color", Color("223b25"))
-	label.add_theme_constant_override("shadow_offset_x", 2)
-	label.add_theme_constant_override("shadow_offset_y", 2)
-	layer.add_child(label)
-	water_status = Label.new()
-	water_status.position = Vector2(24, 50)
-	water_status.text = "Acercate a una planta brillante y hacé clic para regarla."
-	water_status.add_theme_font_size_override("font_size", 17)
-	water_status.add_theme_color_override("font_color", Color("fff8db"))
-	water_status.add_theme_color_override("font_shadow_color", Color("223b25"))
-	water_status.add_theme_constant_override("shadow_offset_x", 2)
-	water_status.add_theme_constant_override("shadow_offset_y", 2)
-	layer.add_child(water_status)
-	health_label = Label.new()
-	health_label.position = Vector2(24, 78)
-	health_label.add_theme_font_size_override("font_size", 22)
-	health_label.add_theme_color_override("font_color", Color("fff8db"))
-	health_label.add_theme_color_override("font_shadow_color", Color("223b25"))
-	health_label.add_theme_constant_override("shadow_offset_x", 2)
-	health_label.add_theme_constant_override("shadow_offset_y", 2)
-	layer.add_child(health_label)
+	_create_player_hud(layer)
+	_create_bag_and_seed_menu(layer)
 	_update_health_label()
-	inventory_label = Label.new()
-	inventory_label.position = Vector2(24, 108)
-	inventory_label.add_theme_font_size_override("font_size", 16)
-	inventory_label.add_theme_color_override("font_color", Color("fff8db"))
-	inventory_label.add_theme_color_override("font_shadow_color", Color("223b25"))
-	inventory_label.add_theme_constant_override("shadow_offset_x", 2)
-	inventory_label.add_theme_constant_override("shadow_offset_y", 2)
-	layer.add_child(inventory_label)
 	_update_inventory()
 	_create_shop(layer)
 	end_panel = Control.new()
@@ -203,34 +198,295 @@ func _ready() -> void:
 	restart.pressed.connect(func(): get_tree().reload_current_scene())
 	end_panel.add_child(restart)
 
+func _hud_style(background: Color, border: Color) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = background
+	style.border_color = border
+	style.set_border_width_all(3)
+	style.set_corner_radius_all(12)
+	style.content_margin_left = 12
+	style.content_margin_right = 12
+	style.content_margin_top = 8
+	style.content_margin_bottom = 8
+	return style
+
+
+func _create_player_hud(layer: CanvasLayer) -> void:
+	var top := HBoxContainer.new()
+	top.position = Vector2(22, 18)
+	top.add_theme_constant_override("separation", 8)
+	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(top)
+	var health_box := PanelContainer.new()
+	health_box.add_theme_stylebox_override("panel", _hud_style(Color("f6e4bd"), Color("79543a")))
+	health_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top.add_child(health_box)
+	health_label = Label.new()
+	health_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	health_label.add_theme_color_override("font_color", Color("a4423a"))
+	health_label.add_theme_font_size_override("font_size", 20)
+	health_box.add_child(health_label)
+	var coins_box := PanelContainer.new()
+	coins_box.add_theme_stylebox_override("panel", _hud_style(Color("f6e4bd"), Color("79543a")))
+	coins_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top.add_child(coins_box)
+	inventory_label = Label.new()
+	inventory_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	inventory_label.add_theme_color_override("font_color", Color("79502b"))
+	inventory_label.add_theme_font_size_override("font_size", 20)
+	coins_box.add_child(inventory_label)
+	water_status = Label.new()
+	water_status.position = Vector2(24, 76)
+	water_status.text = "Acercate a una planta brillante y hacé clic para regarla."
+	water_status.add_theme_font_size_override("font_size", 17)
+	water_status.add_theme_color_override("font_color", Color("fff8db"))
+	water_status.add_theme_color_override("font_shadow_color", Color("223b25"))
+	water_status.add_theme_constant_override("shadow_offset_x", 2)
+	water_status.add_theme_constant_override("shadow_offset_y", 2)
+	water_status.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(water_status)
+	var bar := PanelContainer.new()
+	bar.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	bar.offset_left = -385
+	bar.offset_right = 385
+	bar.offset_top = -118
+	bar.offset_bottom = -20
+	bar.add_theme_stylebox_override("panel", _hud_style(Color("735039"), Color("4d3427")))
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(bar)
+	var slots := HBoxContainer.new()
+	slots.add_theme_constant_override("separation", 8)
+	bar.add_child(slots)
+	for i in 5:
+		var slot := Button.new()
+		slot.custom_minimum_size = Vector2(112, 64)
+		slot.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		slot.focus_mode = Control.FOCUS_NONE
+		slot.add_theme_font_size_override("font_size", 13)
+		slot.add_theme_color_override("font_color", Color("513b2c"))
+		slot.pressed.connect(_select_hotbar.bind(i))
+		var icon := Control.new()
+		icon.set_script(TOOL_ICON)
+		icon.set("kind", 2 if i == 4 else i)
+		icon.set_anchors_preset(Control.PRESET_CENTER_TOP)
+		icon.offset_left = -22
+		icon.offset_right = 22
+		icon.offset_top = 3
+		icon.offset_bottom = 38
+		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		slot.add_child(icon)
+		slots.add_child(slot)
+		hud_slots.append(slot)
+	hud_pesticide = Label.new()
+	hud_pesticide.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	hud_pesticide.offset_left = -185
+	hud_pesticide.offset_top = -45
+	hud_pesticide.offset_right = -20
+	hud_pesticide.offset_bottom = -20
+	hud_pesticide.add_theme_color_override("font_color", Color("fff8db"))
+	hud_pesticide.add_theme_color_override("font_shadow_color", Color("223b25"))
+	hud_pesticide.add_theme_constant_override("shadow_offset_x", 2)
+	hud_pesticide.add_theme_constant_override("shadow_offset_y", 2)
+	hud_pesticide.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(hud_pesticide)
+
+
+func _select_hotbar(slot: int) -> void:
+	if game_over or in_shop or (shop_panel != null and shop_panel.visible):
+		return
+	_cancel_seed_menu()
+	if slot == 4:
+		bag_panel.visible = not bag_panel.visible
+	else:
+		bag_panel.visible = false
+		_equip_tool(slot)
+
+
+func _equip_tool(tool: int) -> void:
+	equipped_tool = tool
+	bag_panel.visible = false
+	_cancel_seed_menu()
+	watering = false
+	held_icon.set("kind", tool)
+	held_icon.queue_redraw()
+	var instructions := ["Regadera equipada: hacé clic cerca de una planta para regar.", "Escopeta equipada: apuntá y hacé clic para disparar.", "Semillero equipado: hacé clic sobre una parcela vacía cercana.", "Plaguicida equipado: hacé clic cerca de una planta con plaga."]
+	water_status.text = instructions[tool]
+	_update_inventory()
+
+
 func _update_inventory() -> void:
-	var infested := plot_pests.count(true)
-	inventory_label.text = "Monedas: %d  |  Semillas [1] Zanahoria: %d  [2] Tomate: %d  [3] Calabaza: %d  |  Selección: %s\nCosechas: zanahoria %d · tomate %d · calabaza %d  |  Plaguicida: %d [F]  |  Plagas: %d" % [coins, seeds[0], seeds[1], seeds[2], CROP_NAMES[selected_seed], produce[0], produce[1], produce[2], pesticide, infested]
+	inventory_label.text = "●  %d" % coins
+	hud_pesticide.text = ""
+	var names := ["\n\n[1] REGADERA", "\n\n[2] ESCOPETA", "\n\n[3] SEMILLERO", "\n\n[4] PLAGUICIDA", "\n\n[5] BOLSA"]
+	for i in 5:
+		var slot := hud_slots[i]
+		slot.text = names[i]
+		var active := i < 4 and equipped_tool == i
+		var border := Color("d3a84f") if active else Color("ad8b5d")
+		slot.add_theme_stylebox_override("normal", _hud_style(Color("f6e4bd"), border))
+		slot.add_theme_stylebox_override("hover", _hud_style(Color("fff2ce"), border))
+		slot.add_theme_stylebox_override("pressed", _hud_style(Color("ddc48e"), border))
+	if bag_contents != null:
+		bag_contents.text = "SEMILLAS\nZanahoria: %d    Tomate: %d    Calabaza: %d\n\nPLAGUICIDA: %d\n\nCOSECHAS\nZanahoria: %d    Tomate: %d    Calabaza: %d" % [seeds[0], seeds[1], seeds[2], pesticide, produce[0], produce[1], produce[2]]
+	if shop_balance != null:
+		shop_balance.text = "Monedas: %d  ·  Cosechas: %d zanahorias, %d tomates, %d calabazas" % [coins, produce[0], produce[1], produce[2]]
+
+
+func _create_bag_and_seed_menu(layer: CanvasLayer) -> void:
+	bag_panel = PanelContainer.new()
+	bag_panel.set_anchors_preset(Control.PRESET_CENTER)
+	bag_panel.offset_left = -250
+	bag_panel.offset_right = 250
+	bag_panel.offset_top = -175
+	bag_panel.offset_bottom = 175
+	bag_panel.add_theme_stylebox_override("panel", _hud_style(Color("f6e4bd"), Color("79543a")))
+	bag_panel.visible = false
+	layer.add_child(bag_panel)
+	var contents := VBoxContainer.new()
+	contents.add_theme_constant_override("separation", 10)
+	bag_panel.add_child(contents)
+	var title := Label.new()
+	title.text = "MI BOLSA"
+	title.add_theme_font_size_override("font_size", 24)
+	title.add_theme_color_override("font_color", Color("513b2c"))
+	contents.add_child(title)
+	bag_contents = Label.new()
+	bag_contents.add_theme_color_override("font_color", Color("513b2c"))
+	contents.add_child(bag_contents)
+	var close := Button.new()
+	close.text = "Cerrar bolsa"
+	close.pressed.connect(func(): bag_panel.visible = false)
+	contents.add_child(close)
+	seed_menu = Control.new()
+	seed_menu.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	seed_menu.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	seed_menu.visible = false
+	layer.add_child(seed_menu)
+
+
+func _open_seed_menu(plot: int) -> void:
+	if plot < 0 or plot_crops[plot] >= 0:
+		water_status.text = "Hacé clic sobre una parcela vacía que esté cerca para plantar."
+		return
+	_cancel_seed_menu()
+	seed_plot = plot
+	var available: Array[int] = []
+	for crop in 3:
+		if seeds[crop] > 0:
+			available.append(crop)
+	if available.is_empty():
+		water_status.text = "No tenés semillas en la bolsa. Comprá algunas en la tienda."
+		return
+	var center: Vector2 = get_viewport().get_canvas_transform() * Vector2(PLANTS[plot])
+	for i in available.size():
+		var crop := available[i]
+		var angle := -PI / 2.0 + (float(i) - (available.size() - 1) / 2.0) * 1.0
+		var button := Button.new()
+		button.text = "%s\n×%d" % [CROP_NAMES[crop], seeds[crop]]
+		button.custom_minimum_size = Vector2(120, 52)
+		button.position = center + Vector2.from_angle(angle) * 160.0 - Vector2(60, 26)
+		button.position.x = clampf(button.position.x, 8, get_viewport_rect().size.x - 128)
+		button.position.y = clampf(button.position.y, 8, get_viewport_rect().size.y - 60)
+		button.add_theme_color_override("font_color", Color("513b2c"))
+		button.add_theme_stylebox_override("normal", _hud_style(Color("f6e4bd"), Color("78955b")))
+		button.add_theme_stylebox_override("hover", _hud_style(Color("fff2ce"), Color("d3a84f")))
+		button.pressed.connect(_choose_seed.bind(crop))
+		seed_menu.add_child(button)
+	seed_menu.visible = true
+	water_status.text = "Elegí una semilla para plantar. Esc cancela."
+
+
+func _choose_seed(crop: int) -> void:
+	var plot := seed_plot
+	_cancel_seed_menu()
+	if plot >= 0 and not game_over and not in_shop and position_on_field.distance_to(PLANTS[plot]) < WATER_RANGE and seeds[crop] > 0:
+		selected_seed = crop
+		_plant_seed(plot)
+
+
+func _cancel_seed_menu() -> void:
+	seed_plot = -1
+	if seed_menu == null:
+		return
+	seed_menu.visible = false
+	for child in seed_menu.get_children():
+		seed_menu.remove_child(child)
+		child.queue_free()
 
 
 func _create_shop(layer: CanvasLayer) -> void:
 	shop_panel = PanelContainer.new()
-	shop_panel.position = Vector2(400, 160)
-	shop_panel.size = Vector2(480, 0)
+	shop_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var backdrop := StyleBoxFlat.new()
+	backdrop.bg_color = Color(0.12, 0.10, 0.08, 0.94)
+	shop_panel.add_theme_stylebox_override("panel", backdrop)
 	shop_panel.visible = false
 	layer.add_child(shop_panel)
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 40)
+	margin.add_theme_constant_override("margin_right", 40)
+	margin.add_theme_constant_override("margin_top", 25)
+	margin.add_theme_constant_override("margin_bottom", 25)
+	shop_panel.add_child(margin)
+	var layout := VBoxContainer.new()
+	layout.add_theme_constant_override("separation", 12)
+	margin.add_child(layout)
+	var top := HBoxContainer.new()
+	top.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	top.add_theme_constant_override("separation", 20)
+	layout.add_child(top)
+	alma_atlas = AtlasTexture.new()
+	alma_atlas.atlas = ALMA_SPRITES
+	alma_atlas.region = Rect2(ALMA_FRAMES[0], 0, 275, 724)
+	alma_portrait = TextureRect.new()
+	alma_portrait.texture = alma_atlas
+	alma_portrait.custom_minimum_size = Vector2(240, 0)
+	alma_portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	alma_portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	alma_portrait.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	top.add_child(alma_portrait)
+	var products := PanelContainer.new()
+	products.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var products_style := StyleBoxFlat.new()
+	products_style.bg_color = Color("f5e4bf")
+	products_style.set_corner_radius_all(18)
+	products_style.content_margin_left = 22
+	products_style.content_margin_right = 22
+	products_style.content_margin_top = 14
+	products_style.content_margin_bottom = 14
+	products.add_theme_stylebox_override("panel", products_style)
+	top.add_child(products)
 	var content := VBoxContainer.new()
-	shop_panel.add_child(content)
+	content.add_theme_constant_override("separation", 5)
+	products.add_child(content)
 	var title := Label.new()
-	title.text = "TIENDA  ·  Comprá semillas y vendé tu cosecha"
-	title.add_theme_font_size_override("font_size", 20)
+	title.text = "LA TIENDA DE ALMA"
+	title.add_theme_font_size_override("font_size", 24)
+	title.add_theme_color_override("font_color", Color("513b2c"))
 	content.add_child(title)
+	shop_balance = Label.new()
+	shop_balance.add_theme_color_override("font_color", Color("513b2c"))
+	content.add_child(shop_balance)
+	_update_inventory()
 	for crop in 3:
 		var row := HBoxContainer.new()
 		content.add_child(row)
+		var crop_label := Label.new()
+		crop_label.text = CROP_NAMES[crop]
+		crop_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		crop_label.add_theme_color_override("font_color", Color("513b2c"))
+		row.add_child(crop_label)
 		var buy := Button.new()
-		buy.text = "Comprar %s: %d monedas" % [CROP_NAMES[crop], SEED_PRICES[crop]]
-		buy.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		buy.text = "Comprar semilla · %d" % SEED_PRICES[crop]
 		buy.pressed.connect(_buy_seed.bind(crop))
+		buy.mouse_entered.connect(_shop_hint.bind(crop))
+		buy.focus_entered.connect(_shop_hint.bind(crop))
 		row.add_child(buy)
 		var sell := Button.new()
-		sell.text = "Vender: %d monedas" % CROP_PRICES[crop]
+		sell.text = "Vender cosecha · %d" % CROP_PRICES[crop]
 		sell.pressed.connect(_sell_crop.bind(crop))
+		sell.mouse_entered.connect(_shop_hint.bind(crop))
+		sell.focus_entered.connect(_shop_hint.bind(crop))
 		row.add_child(sell)
 	var pesticide_button := Button.new()
 	pesticide_button.text = "Comprar plaguicida: %d monedas" % PESTICIDE_PRICE
@@ -238,6 +494,7 @@ func _create_shop(layer: CanvasLayer) -> void:
 	content.add_child(pesticide_button)
 	var land_title := Label.new()
 	land_title.text = "EXPANSIÓN DE TERRENO"
+	land_title.add_theme_color_override("font_color", Color("513b2c"))
 	content.add_child(land_title)
 	for land in range(1, 4):
 		var land_button := Button.new()
@@ -245,20 +502,54 @@ func _create_shop(layer: CanvasLayer) -> void:
 		land_button.pressed.connect(_buy_land.bind(land))
 		content.add_child(land_button)
 		land_buttons.append(land_button)
-	shop_message = Label.new()
-	shop_message.text = "Cada compra o venta es de una unidad."
-	content.add_child(shop_message)
 	var close := Button.new()
-	close.text = "Cerrar tienda (E)"
+	close.text = "Cerrar mostrador (E)"
 	close.pressed.connect(func(): shop_panel.visible = false)
 	content.add_child(close)
+	var dialogue := PanelContainer.new()
+	var dialogue_style := StyleBoxFlat.new()
+	dialogue_style.bg_color = Color("f5e4bf")
+	dialogue_style.set_corner_radius_all(16)
+	dialogue_style.set_border_width_all(3)
+	dialogue_style.border_color = Color("78955b")
+	dialogue_style.content_margin_left = 22
+	dialogue_style.content_margin_right = 22
+	dialogue_style.content_margin_top = 12
+	dialogue_style.content_margin_bottom = 12
+	dialogue.add_theme_stylebox_override("panel", dialogue_style)
+	layout.add_child(dialogue)
+	shop_message = Label.new()
+	shop_message.text = "¡Hola! Soy Alma. ¿Qué necesitás?"
+	shop_message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	shop_message.custom_minimum_size.y = 50
+	shop_message.add_theme_font_size_override("font_size", 18)
+	shop_message.add_theme_color_override("font_color", Color("513b2c"))
+	dialogue.add_child(shop_message)
+
+
+func _shop_hint(crop: int) -> void:
+	var hints := [
+		"Alma: La zanahoria es una buena opción para empezar a cultivar.",
+		"Alma: El tomate es más exigente, pero su cosecha vale más.",
+		"Alma: La calabaza cuesta más, pero también da una buena recompensa."
+	]
+	shop_message.text = hints[crop]
+	_set_alma_expression(0)
+
+
+func _set_alma_expression(expression: int) -> void:
+	alma_atlas.region = Rect2(ALMA_FRAMES[expression], 0, 275, 724)
+	if in_shop and is_instance_valid(shop_room):
+		shop_room.call("set_alma_expression", expression)
 
 
 func _buy_seed(crop: int) -> void:
 	if coins < SEED_PRICES[crop]:
+		_set_alma_expression(2)
 		shop_message.text = "No tenés monedas suficientes."
 		return
 	coins -= SEED_PRICES[crop]
+	_set_alma_expression(1)
 	seeds[crop] += 1
 	selected_seed = crop
 	shop_message.text = "Compraste una semilla de %s." % CROP_NAMES[crop].to_lower()
@@ -267,9 +558,11 @@ func _buy_seed(crop: int) -> void:
 
 func _buy_pesticide() -> void:
 	if coins < PESTICIDE_PRICE:
+		_set_alma_expression(2)
 		shop_message.text = "No tenés monedas suficientes."
 		return
 	coins -= PESTICIDE_PRICE
+	_set_alma_expression(1)
 	pesticide += 1
 	shop_message.text = "Compraste una dosis de plaguicida."
 	_update_inventory()
@@ -279,12 +572,15 @@ func _buy_land(land: int) -> void:
 	if land <= 0 or land >= land_unlocked.size() or land_unlocked[land]:
 		return
 	if land == 3 and not land_unlocked[1] and not land_unlocked[2]:
+		_set_alma_expression(3)
 		shop_message.text = "Primero comprá el terreno este o el sur para llegar al sudeste."
 		return
 	if coins < LAND_PRICES[land]:
+		_set_alma_expression(2)
 		shop_message.text = "No tenés monedas suficientes para ese terreno."
 		return
 	coins -= LAND_PRICES[land]
+	_set_alma_expression(1)
 	land_unlocked[land] = true
 	land_buttons[land - 1].disabled = true
 	land_buttons[land - 1].text = "%s: comprado" % LAND_NAMES[land]
@@ -305,10 +601,10 @@ func _update_plants(delta: float) -> void:
 		if pest_timers[i] <= 0.0:
 			plot_pests[i] = true
 			_update_inventory()
-			water_status.text = "¡Una planta tiene plaga! Acercate y presioná F para tratarla."
+			water_status.text = "¡Una planta tiene plaga! Equipá el plaguicida con la tecla 4."
 			if watering and water_target == i:
 				watering = false
-				water_status.text = "¡La planta tiene plaga! Acercate y presioná F para tratarla."
+				water_status.text = "¡La planta tiene plaga! Equipá el plaguicida con la tecla 4."
 
 
 func _treat_plant(plot: int) -> void:
@@ -327,9 +623,11 @@ func _treat_plant(plot: int) -> void:
 
 func _sell_crop(crop: int) -> void:
 	if produce[crop] <= 0:
+		_set_alma_expression(3)
 		shop_message.text = "No tenés esa cosecha para vender."
 		return
 	produce[crop] -= 1
+	_set_alma_expression(1)
 	coins += CROP_PRICES[crop]
 	shop_message.text = "Vendiste una cosecha de %s." % CROP_NAMES[crop].to_lower()
 	_update_inventory()
@@ -385,6 +683,8 @@ func _update_coyotes(delta: float) -> void:
 			if health <= 0:
 				game_over = true
 				shop_panel.visible = false
+				bag_panel.visible = false
+				_cancel_seed_menu()
 				end_panel.visible = true
 				return
 
@@ -412,47 +712,100 @@ func _shoot(target: Vector2) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if game_over:
 		return
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+		if seed_menu.visible:
+			_cancel_seed_menu()
+			return
+		if bag_panel.visible:
+			bag_panel.visible = false
+			return
+		if watering:
+			watering = false
+			water_status.text = "Riego cancelado."
+			return
+	if seed_menu.visible:
+		if event is InputEventMouseButton and event.pressed:
+			_cancel_seed_menu()
+		return
+	if bag_panel.visible:
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_5:
+			bag_panel.visible = false
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_E:
 			if shop_panel.visible:
 				shop_panel.visible = false
+			elif in_shop:
+				if position_on_field.distance_to(ROOM_ENTRY) <= 100.0:
+					_leave_shop()
+				elif position_on_field.distance_to(ROOM_COUNTER) <= 150.0:
+					_set_alma_expression(0)
+					shop_message.text = "¡Hola! Soy Alma. ¿Qué necesitás? Elegí un producto para conocerlo."
+					shop_panel.visible = true
+				else:
+					water_status.text = "Acercate a Alma para comprar o a la puerta para salir."
 			elif position_on_field.distance_to(SHOP_POSITION) <= SHOP_RANGE:
-				if watering:
-					watering = false
-					water_status.text = "Riego cancelado al abrir la tienda."
-				shop_panel.visible = true
+				_enter_shop()
 			else:
-				water_status.text = "Acercate al puesto junto a la casa para abrir la tienda."
+				water_status.text = "Acercate a la tienda junto a la casa para entrar."
 			return
-		if event.keycode >= KEY_1 and event.keycode <= KEY_3:
-			selected_seed = event.keycode - KEY_1
-			_update_inventory()
+		if event.keycode >= KEY_1 and event.keycode <= KEY_5:
+			_select_hotbar(event.keycode - KEY_1)
 			return
-	if shop_panel.visible:
-		return
-	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F:
-		_treat_plant(_nearby_plant())
-		return
-	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
-		_shoot(get_global_mouse_position())
-		return
-	if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE and watering:
-		watering = false
-		water_status.text = "Riego cancelado. Acercate a una planta para volver a intentar."
+	if shop_panel.visible or in_shop:
 		return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
 		if watering:
 			_finish_watering()
 			return
 		var plant := _nearby_plant()
-		if plant >= 0:
-			if plot_crops[plant] < 0:
-				_plant_seed(plant)
-			else:
-				_start_watering(plant)
-			return
-		punch_hand = 1 - punch_hand
-		punch_time = 0.24
+		match equipped_tool:
+			Tool.GUN:
+				_shoot(get_global_mouse_position())
+			Tool.WATER:
+				if plant >= 0 and plot_crops[plant] >= 0:
+					_start_watering(plant)
+				else:
+					water_status.text = "Acercate a una planta para regarla."
+			Tool.SEEDS:
+				_open_seed_menu(_clicked_plant(get_global_mouse_position()))
+			Tool.PESTICIDE:
+				_treat_plant(plant)
+
+
+func _enter_shop() -> void:
+	field_return_position = position_on_field
+	watering = false
+	punch_time = 0.0
+	shot_time = 0.0
+	in_shop = true
+	shop_room = SHOP_ROOM.instantiate()
+	add_child(shop_room)
+	shop_room.z_index = -1
+	position_on_field = ROOM_ENTRY
+	camera.limit_right = 1280
+	camera.limit_bottom = 720
+	camera.position = Vector2(640, 360)
+	gun.visible = false
+	held_icon.visible = false
+	farmer.modulate.a = 1.0
+	water_status.text = "Estas en la tienda. Acercate a Alma y presiona E para hablar."
+	_update_farmer()
+	queue_redraw()
+
+
+func _leave_shop() -> void:
+	in_shop = false
+	shop_panel.visible = false
+	shop_room.queue_free()
+	position_on_field = field_return_position
+	camera.limit_right = int(FIELD_SIZE.x)
+	camera.limit_bottom = int(FIELD_SIZE.y)
+	camera.position = position_on_field
+	gun.visible = equipped_tool == Tool.GUN
+	water_status.text = "Volviste a la granja."
+	_update_farmer()
+	queue_redraw()
 
 
 func _nearby_plant() -> int:
@@ -464,6 +817,13 @@ func _nearby_plant() -> int:
 			closest = i
 			distance = d
 	return closest
+
+
+func _clicked_plant(point: Vector2) -> int:
+	for i in PLANTS.size():
+		if point.distance_to(PLANTS[i]) <= 30.0 and position_on_field.distance_to(PLANTS[i]) < WATER_RANGE:
+			return i
+	return -1
 
 
 func _difficulty() -> int:
@@ -480,7 +840,7 @@ func _zone_width() -> float:
 
 func _start_watering(plant: int) -> void:
 	if plot_pests[plant]:
-		water_status.text = "Esta planta tiene plaga. Usá plaguicida con F antes de regarla."
+		water_status.text = "Esta planta tiene plaga. Equipá plaguicida con la tecla 4 antes de regarla."
 		return
 	water_target = plant
 	watering = true
@@ -521,10 +881,9 @@ func _finish_watering() -> void:
 func _process(delta: float) -> void:
 	if game_over:
 		return
-	if shop_panel.visible and position_on_field.distance_to(SHOP_POSITION) > SHOP_RANGE:
-		shop_panel.visible = false
-	_update_plants(delta)
-	_update_coyotes(delta)
+	if not in_shop:
+		_update_plants(delta)
+		_update_coyotes(delta)
 	if game_over:
 		queue_redraw()
 		return
@@ -534,6 +893,9 @@ func _process(delta: float) -> void:
 		aim = Vector2.RIGHT
 	gun.position = position_on_field + Vector2(0, -30)
 	gun.points = PackedVector2Array([Vector2.ZERO, aim.normalized() * 40.0])
+	gun.visible = not in_shop and equipped_tool == Tool.GUN
+	held_icon.visible = not in_shop and not watering and equipped_tool != Tool.GUN
+	held_icon.position = position_on_field + Vector2(18, -48)
 	farmer.modulate.a = 0.45 if invulnerability > 0.0 and int(invulnerability * 10.0) % 2 == 0 else 1.0
 	punch_time = maxf(0.0, punch_time - delta)
 	if watering:
@@ -550,18 +912,22 @@ func _process(delta: float) -> void:
 		int(Input.is_physical_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)) - int(Input.is_physical_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT)),
 		int(Input.is_physical_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)) - int(Input.is_physical_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP))
 	)
-	if watering or shop_panel.visible:
+	if watering or shop_panel.visible or bag_panel.visible or seed_menu.visible:
 		direction = Vector2.ZERO
 	moving = not direction.is_zero_approx()
 	if moving:
 		direction = direction.normalized()
 		var step := direction * SPEED * delta
-		var next_x := Vector2(clampf(position_on_field.x + step.x, 55, FIELD_SIZE.x - 55), position_on_field.y)
-		if land_unlocked[_land_at(next_x)]:
-			position_on_field.x = next_x.x
-		var next_y := Vector2(position_on_field.x, clampf(position_on_field.y + step.y, 135, FIELD_SIZE.y - 95))
-		if land_unlocked[_land_at(next_y)]:
-			position_on_field.y = next_y.y
+		if in_shop:
+			position_on_field.x = clampf(position_on_field.x + step.x, 185, 1095)
+			position_on_field.y = clampf(position_on_field.y + step.y, 385, 615)
+		else:
+			var next_x := Vector2(clampf(position_on_field.x + step.x, 55, FIELD_SIZE.x - 55), position_on_field.y)
+			if land_unlocked[_land_at(next_x)]:
+				position_on_field.x = next_x.x
+			var next_y := Vector2(position_on_field.x, clampf(position_on_field.y + step.y, 135, FIELD_SIZE.y - 95))
+			if land_unlocked[_land_at(next_y)]:
+				position_on_field.y = next_y.y
 		phase += delta * 14.0
 		run_frame = posmod(floori(phase / (PI / 2.0)), RUN_FRAMES.size())
 		farmer.texture = RUN_FRAMES[run_frame]
@@ -587,7 +953,7 @@ func _process(delta: float) -> void:
 		else:
 			farmer.texture = PUNCH_IDLE_NATURAL
 	_update_farmer()
-	camera.position = position_on_field
+	camera.position = Vector2(640, 360) if in_shop else position_on_field
 	queue_redraw()
 
 
@@ -614,6 +980,8 @@ func _update_farmer() -> void:
 
 
 func _draw() -> void:
+	if in_shop:
+		return
 	draw_rect(Rect2(Vector2.ZERO, FIELD_SIZE), Color("79b85b"))
 	# Paths connect the house and the four cultivated areas.
 	draw_line(Vector2(0, 1050), Vector2(3200, 1050), Color("cbb578"), 170)
@@ -694,7 +1062,7 @@ func _draw() -> void:
 		if plot_pests[i]:
 			draw_circle(p + Vector2(-11, -h - 10), 5, Color("49312a"))
 			draw_circle(p + Vector2(10, -h - 15), 5, Color("49312a"))
-			draw_string(ThemeDB.fallback_font, p + Vector2(-22, -h - 28), "PLAGA [F]", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("fff1a1"))
+			draw_string(ThemeDB.fallback_font, p + Vector2(-22, -h - 28), "PLAGA", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("fff1a1"))
 	for land in range(1, 4):
 		if land_unlocked[land]:
 			continue
